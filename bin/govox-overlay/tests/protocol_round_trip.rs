@@ -10,6 +10,7 @@
 //! change to a contract with a program in another repository — and the point of
 //! the test is that such a change cannot be made by accident.
 
+use govox_core::domain::{CaretAnchor, CaretSpace};
 use govox_ui::overlay::OverlayCommand;
 
 /// Reimplements the helper's parse over the encoder's output.
@@ -40,7 +41,12 @@ fn every_command() -> Vec<String> {
         OverlayCommand::Hide.encode(),
         OverlayCommand::Level(0.5).encode(),
         OverlayCommand::Anchor(None).encode(),
-        OverlayCommand::Anchor(Some((10, 20, 30, 40))).encode(),
+        OverlayCommand::Anchor(Some(CaretAnchor::logical((10, 20, 30, 40)))).encode(),
+        OverlayCommand::Anchor(Some(CaretAnchor {
+            rect: (9264, 2906, 0, 36),
+            space: CaretSpace::X11,
+        }))
+        .encode(),
         OverlayCommand::ExpectAnchor.encode(),
         OverlayCommand::CaretMarker(true).encode(),
         OverlayCommand::CaretMarker(false).encode(),
@@ -96,8 +102,18 @@ fn a_level_is_emitted_with_enough_precision_to_animate() {
 #[test]
 fn an_anchor_is_four_integers_and_releasing_it_is_the_bare_verb() {
     assert_eq!(
-        OverlayCommand::Anchor(Some((10, 20, 30, 40))).encode(),
+        OverlayCommand::Anchor(Some(CaretAnchor::logical((10, 20, 30, 40)))).encode(),
         "anchor 10 20 30 40"
+    );
+    // A caret already in X11's space says so with a trailing word, so the
+    // logical form — and with it every older helper's reading — is unchanged.
+    assert_eq!(
+        OverlayCommand::Anchor(Some(CaretAnchor {
+            rect: (9264, 2906, 0, 36),
+            space: CaretSpace::X11,
+        }))
+        .encode(),
+        "anchor 9264 2906 0 36 x11"
     );
     // Not "anchor None": the bare word is what returns the card to its corner,
     // and a Python helper would render the word `None` into a failed parse

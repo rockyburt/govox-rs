@@ -78,7 +78,7 @@ pub trait Announcer: Send + Sync {
     /// to its configured corner.
     ///
     /// Defaulted for the same reason as `level`: only the overlay cares.
-    fn anchor(&self, _caret: Option<govox_core::domain::CaretRect>) {}
+    fn anchor(&self, _caret: Option<govox_core::domain::CaretAnchor>) {}
     /// Whether the field being dictated into is showing the text itself.
     ///
     /// The card shrinks when it is, because repeating the words the user can

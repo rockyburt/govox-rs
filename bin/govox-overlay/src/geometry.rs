@@ -246,6 +246,57 @@ pub fn xwayland_scale(xft_dpi: Option<i32>) -> i32 {
     (dpi / BASE_DPI).clamp(1, MAX_SCALE)
 }
 
+/// Which coordinate space an anchor arrived in.
+///
+/// GNOME Shell reports native Wayland clients' carets in logical pixels; an X11
+/// client under XWayland reports in the X server's root coordinates, which are
+/// already the space this window is placed in. Scaling the second kind sends a
+/// caret off every monitor: measured 2026-12-16, work Claude Desktop under X11
+/// reported `(9264, 2906)`, inside its own window, and doubled that is
+/// `(18528, 5812)` — nowhere — so the card fell back to its corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Space {
+    #[default]
+    Logical,
+    X11,
+}
+
+/// A caret rectangle and the space it was reported in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Anchor {
+    pub rect: Rect,
+    pub space: Space,
+}
+
+impl Anchor {
+    #[must_use]
+    pub const fn logical(rect: Rect) -> Self {
+        Self {
+            rect,
+            space: Space::Logical,
+        }
+    }
+
+    #[must_use]
+    pub const fn x11(rect: Rect) -> Self {
+        Self {
+            rect,
+            space: Space::X11,
+        }
+    }
+}
+
+/// The anchor in the X11 space the window is placed in.
+///
+/// Only a logical anchor is scaled; an X11 one is there already.
+#[must_use]
+pub fn anchor_to_x11(anchor: Anchor, scale: i32) -> Rect {
+    match anchor.space {
+        Space::Logical => logical_to_x11(anchor.rect, scale),
+        Space::X11 => anchor.rect,
+    }
+}
+
 /// Convert a logical rectangle into the X11 space the window is placed in.
 ///
 /// A scale of 1 is the identity, which is the whole of an unscaled session and
@@ -582,6 +633,41 @@ mod tests {
         // caret is a logical-pixel text cursor; in the doubled space it is 44.
         let caret = Rect::new(746, 1263, 10, 22);
         assert_eq!(logical_to_x11(caret, 2), Rect::new(1492, 2526, 20, 44));
+    }
+
+    #[test]
+    fn an_x11_caret_is_placed_where_it_was_reported() {
+        // The caret IBus reported on 2026-12-16 from work Claude Desktop under
+        // X11, on the two-monitor 4K desk at 1.25 (X11 root 12288x3456). It
+        // lies inside that window on DP-1, the right-hand monitor.
+        let dp2 = Rect::new(0, 0, 6144, 3456);
+        let dp1 = Rect::new(6144, 0, 6144, 3456);
+        let monitors = [dp2, dp1];
+        let caret = Rect::new(9264, 2906, 0, 36);
+
+        // The bug: treated as logical and doubled, it is on no monitor, so the
+        // card had nowhere to go but its corner.
+        let doubled = anchor_to_x11(Anchor::logical(caret), 2);
+        assert_eq!(doubled, Rect::new(18528, 5812, 0, 72));
+        assert_eq!(monitor_at(&monitors, doubled.x, doubled.y), None);
+
+        // Known to be X11, it is left alone and lands on DP-1, and the card
+        // has somewhere beneath it to go.
+        let placed = anchor_to_x11(Anchor::x11(caret), 2);
+        assert_eq!(placed, caret, "an X11 caret is not scaled");
+        assert_eq!(monitor_at(&monitors, placed.x, placed.y), Some(dp1));
+        assert!(caret_position(placed, dp1, dp1, card_size(true, false)).is_some());
+    }
+
+    #[test]
+    fn a_logical_caret_is_still_scaled() {
+        // The case the Nov 2 fix was for must not regress.
+        let caret = Rect::new(4000, 800, 10, 22);
+        assert_eq!(
+            anchor_to_x11(Anchor::logical(caret), 2),
+            Rect::new(8000, 1600, 20, 44)
+        );
+        assert_eq!(anchor_to_x11(Anchor::x11(caret), 2), caret);
     }
 
     #[test]

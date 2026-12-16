@@ -9,7 +9,35 @@
 //! the user's screen.
 
 use crate::config::OverlayAppRule;
-use crate::domain::CaretRect;
+use crate::domain::{CaretRect, CaretSpace};
+
+/// The IBus client name GNOME Shell registers its input context under.
+///
+/// GNOME Shell is the input method's only route to native Wayland clients: it
+/// receives their carets over `text-input` and forwards them through one
+/// shared context, in stage coordinates — logical pixels. Read from
+/// `js/misc/inputMethod.js` (`create_input_context_async('gnome-shell', …)`).
+pub const GNOME_SHELL_CLIENT: &str = "gnome-shell";
+
+/// Which coordinate space an IBus client's carets are in, from its client name.
+///
+/// IBus hands the engine the name in `FocusInId`. Under GNOME on Wayland only
+/// GNOME Shell speaks for native Wayland clients; anything that opens its own
+/// connection to IBus — `gtk3-im:<program>` from GTK's IM module, `xim` from
+/// `ibus-x11` — is an X11 client under XWayland and reports in the X server's
+/// root coordinates. Observed 2026-12-16: Chrome forced onto X11 registers as
+/// `gtk3-im:google-chrome-stable` and reports carets in the doubled space.
+///
+/// No name — an IBus too old to send one, or a focus that arrived through the
+/// id-less call — and IBus's own placeholder `fake` both mean "unknown", which
+/// keeps the logical assumption every caret had before this distinction.
+#[must_use]
+pub fn caret_space_for_client(client: Option<&str>) -> CaretSpace {
+    match client.map(str::trim) {
+        None | Some("" | "fake" | GNOME_SHELL_CLIENT) => CaretSpace::Logical,
+        Some(_) => CaretSpace::X11,
+    }
+}
 
 /// The narrowest caret rectangle whose *position* is worth believing.
 ///
@@ -280,5 +308,42 @@ mod tests {
             Some((10, 20, 2, 26))
         );
         assert_eq!(apply_caret_offset(None, None), None);
+    }
+
+    #[test]
+    fn gnome_shell_speaks_for_wayland_clients_in_logical_pixels() {
+        assert_eq!(
+            caret_space_for_client(Some("gnome-shell")),
+            CaretSpace::Logical
+        );
+    }
+
+    #[test]
+    fn a_client_with_its_own_connection_is_an_x11_client() {
+        // The name Chrome registered under on 2026-12-16, forced onto X11.
+        for client in [
+            "gtk3-im:google-chrome-stable",
+            "gtk3-im:claude-desktop",
+            "xim",
+        ] {
+            assert_eq!(
+                caret_space_for_client(Some(client)),
+                CaretSpace::X11,
+                "{client}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_client_keeps_the_logical_assumption() {
+        // IBus's placeholder context, no name at all, and an empty name all
+        // mean govox cannot say, so nothing changes from before.
+        for client in [None, Some(""), Some("fake")] {
+            assert_eq!(
+                caret_space_for_client(client),
+                CaretSpace::Logical,
+                "{client:?}"
+            );
+        }
     }
 }

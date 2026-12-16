@@ -62,7 +62,7 @@ struct Hud {
     /// accumulate. `None` until it has been placed once.
     position: Option<(f32, f32)>,
     position_target: Option<(i32, i32)>,
-    anchor: Option<g::Rect>,
+    anchor: Option<g::Anchor>,
     /// Set when the daemon says a caret rectangle is coming. While it is true
     /// the card stays transparent, so it appears *under* the caret rather than
     /// fading in at the corner and then gliding across the screen.
@@ -192,8 +192,8 @@ impl Hud {
                 // never blinks out mid-fade.
                 self.opacity_target = 0.0;
             }
-            Command::Anchor(rect) => {
-                self.anchor = rect;
+            Command::Anchor(anchor) => {
+                self.anchor = anchor;
                 // Placing without a glide while still invisible is what makes
                 // the card appear *at* the caret. Once on screen, a caret that
                 // moves is followed smoothly.
@@ -276,18 +276,7 @@ impl Hud {
         // rectangle would reject it and send the card to the corner instead.
         let work_area = self.window.work_area();
 
-        // The anchor arrives from IBus in logical coordinates; `monitors`,
-        // `work_area` and the window itself are all in X11's. Under
-        // `xwayland-native-scaling` those are not the same space, so the caret
-        // is converted before it is compared against anything.
-        //
-        // Read per reposition rather than cached at startup: the scale changes
-        // when monitors are reconfigured, and a stale factor is exactly the
-        // failure this fixes. It is one round trip on a connection already
-        // open, against a repaint that happens only when the card moves.
-        let scale = g::xwayland_scale(self.window.xft_dpi());
-
-        if let Some(caret) = self.anchor.map(|caret| g::logical_to_x11(caret, scale))
+        if let Some(caret) = self.anchor_in_x11()
             && let Some(monitor) = g::monitor_at(&monitors, caret.x, caret.y)
             && let Some((x, y)) =
                 g::caret_position(caret, monitor, g::usable_area(monitor, work_area), card)
@@ -352,9 +341,29 @@ impl Hud {
         Ok(())
     }
 
+    /// The anchor in the X11 space `monitors`, `work_area` and the window are in.
+    ///
+    /// A caret from a native Wayland client arrives in logical coordinates and
+    /// one from an X11 client in X11's own; under `xwayland-native-scaling`
+    /// those are not the same space, so the logical kind is converted before it
+    /// is compared against anything, and the X11 kind is left as it is.
+    ///
+    /// The scale is read per call rather than cached at startup: it changes
+    /// when monitors are reconfigured, and a stale factor is exactly the
+    /// failure this guards against. It is one round trip on a connection
+    /// already open, against a repaint that happens only when the card moves.
+    fn anchor_in_x11(&self) -> Option<g::Rect> {
+        let anchor = self.anchor?;
+        let scale = g::xwayland_scale(self.window.xft_dpi());
+        Some(g::anchor_to_x11(anchor, scale))
+    }
+
     /// The diagnostic box on the caret the client reported.
+    ///
+    /// Drawn in the same space the card is placed in, so the box and the card
+    /// agree about where the caret is.
     fn update_marker(&mut self) -> anyhow::Result<()> {
-        let Some(caret) = self.anchor.filter(|_| self.caret_marker) else {
+        let Some(caret) = self.caret_marker.then(|| self.anchor_in_x11()).flatten() else {
             return self.hide_marker();
         };
         let geometry = g::marker_geometry(caret);
