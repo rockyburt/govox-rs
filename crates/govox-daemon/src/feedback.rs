@@ -241,7 +241,7 @@ impl<S: PlaySink + 'static> Announcer for FeedbackChannel<S> {
         }
     }
 
-    fn anchor(&self, caret: Option<govox_core::domain::CaretRect>) {
+    fn anchor(&self, caret: Option<govox_core::domain::CaretAnchor>) {
         if let Some(overlay) = &self.overlay {
             overlay.send(&OverlayCommand::Anchor(caret));
         }

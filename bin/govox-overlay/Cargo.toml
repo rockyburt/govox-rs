@@ -19,4 +19,5 @@ anyhow.workspace = true
 clap.workspace = true
 
 [dev-dependencies]
+govox-core.workspace = true
 govox-ui.workspace = true

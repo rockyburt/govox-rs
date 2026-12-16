@@ -15,7 +15,7 @@
 // says nothing useful.
 #![allow(dead_code)]
 
-use crate::geometry::Rect;
+use crate::geometry::{Anchor, Rect};
 
 /// One line from the daemon.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,8 +26,8 @@ pub enum Command {
     /// Become visible. `pulse` is a synonym on the wire and always has been.
     Show,
     Hide,
-    /// Sit under this rectangle, or `None` to release the anchor.
-    Anchor(Option<Rect>),
+    /// Sit under this caret, or `None` to release the anchor.
+    Anchor(Option<Anchor>),
     /// Microphone level, already clamped to 0..=1 by the sender.
     Level(f32),
     /// Interim transcript, or empty to clear it.
@@ -65,7 +65,7 @@ impl Command {
             ("hide", None) => Some(Self::Hide),
             ("quit", None) => Some(Self::Quit),
             ("anchor", None) => Some(Self::Anchor(None)),
-            ("anchor", Some(args)) => Some(Self::Anchor(parse_rect(args))),
+            ("anchor", Some(args)) => Some(Self::Anchor(parse_anchor(args))),
             // Only a parsed value counts. Treating an unparseable level as 0
             // would drop the meter to silence on one malformed line.
             ("level", Some(value)) => value
@@ -98,6 +98,21 @@ impl Command {
 fn parse_mode(name: &str) -> Option<String> {
     let name = name.trim();
     (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic())).then(|| name.to_owned())
+}
+
+/// `x y w h` -> a logical caret, `x y w h x11` -> one already in X11's space;
+/// anything else -> `None`.
+///
+/// The space word is the one extension to the reference protocol here, and it
+/// is placed so the common case is unchanged: a logical caret is the same four
+/// integers it always was. A sender that does not know about spaces never
+/// emits the fifth token, and a receiver that does not know reads it as
+/// malformed and returns to its corner.
+fn parse_anchor(args: &str) -> Option<Anchor> {
+    match args.trim().rsplit_once(' ') {
+        Some((rect, "x11")) => parse_rect(rect).map(Anchor::x11),
+        _ => parse_rect(args).map(Anchor::logical),
+    }
 }
 
 /// `x y w h` -> a rectangle; anything else -> `None`.
@@ -151,7 +166,15 @@ mod tests {
     fn an_anchor_carries_four_integers_and_a_bare_one_releases_it() {
         assert_eq!(
             Command::parse("anchor 10 20 30 40"),
-            Some(Command::Anchor(Some(Rect::new(10, 20, 30, 40))))
+            Some(Command::Anchor(Some(Anchor::logical(Rect::new(
+                10, 20, 30, 40
+            )))))
+        );
+        assert_eq!(
+            Command::parse("anchor 9264 2906 0 36 x11"),
+            Some(Command::Anchor(Some(Anchor::x11(Rect::new(
+                9264, 2906, 0, 36
+            )))))
         );
         assert_eq!(Command::parse("anchor"), Some(Command::Anchor(None)));
     }
@@ -163,6 +186,9 @@ mod tests {
         for line in [
             "anchor 1 2 3",
             "anchor 1 2 3 4 5",
+            "anchor 1 2 3 4 wayland",
+            "anchor 1 2 3 x11",
+            "anchor x11",
             "anchor a b c d",
             "anchor 1.5 2 3 4",
         ] {
@@ -176,7 +202,9 @@ mod tests {
         // caret on one is perfectly ordinary.
         assert_eq!(
             Command::parse("anchor -1920 -100 2 20"),
-            Some(Command::Anchor(Some(Rect::new(-1920, -100, 2, 20))))
+            Some(Command::Anchor(Some(Anchor::logical(Rect::new(
+                -1920, -100, 2, 20
+            )))))
         );
     }
 

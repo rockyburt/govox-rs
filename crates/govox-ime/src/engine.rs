@@ -10,7 +10,8 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-use govox_core::domain::CaretRect;
+use govox_core::caret::caret_space_for_client;
+use govox_core::domain::{CaretAnchor, CaretRect};
 use zvariant::{OwnedObjectPath, Value};
 
 use crate::variant::PreeditFocusMode;
@@ -115,9 +116,21 @@ struct Inner {
     /// "which one do I drive?" is answered by focus, not by construction order.
     active: Option<OwnedObjectPath>,
     caret: Option<CaretRect>,
+    /// The IBus client name of the focused input context, from `FocusInId`.
+    ///
+    /// It decides which coordinate space `caret` is in — GNOME Shell reports
+    /// logical pixels, an X11 client the X server's own — so it is per field
+    /// like the caret and is forgotten with it.
+    client: Option<String>,
     surrounding_before: Option<String>,
     purpose: Option<String>,
-    caret_logged: bool,
+    /// The clients whose first caret has been logged at INFO.
+    ///
+    /// Per client rather than once per process: the two coordinate spaces
+    /// arrive from different clients, so "does this desktop report carets"
+    /// has a different answer for each, and a handful of clients is a handful
+    /// of lines.
+    caret_logged: HashSet<Option<String>>,
     surrounding_logged: bool,
     content_types_seen: HashSet<(u32, u32)>,
     /// Whether a dictation session is running, as the daemon last said.
@@ -250,6 +263,33 @@ impl FieldState {
         self.lock().caret
     }
 
+    /// The caret with the coordinate space its client reports in.
+    ///
+    /// Read under one lock, so the rectangle and the client it is attributed
+    /// to always come from the same focus.
+    #[must_use]
+    pub fn caret_anchor(&self) -> Option<CaretAnchor> {
+        let inner = self.lock();
+        inner.caret.map(|rect| CaretAnchor {
+            rect,
+            space: caret_space_for_client(inner.client.as_deref()),
+        })
+    }
+
+    fn set_client(&self, client: &str) {
+        let changed = {
+            let mut inner = self.lock();
+            let changed = inner.client.as_deref() != Some(client);
+            inner.client = Some(client.to_owned());
+            changed
+        };
+        if changed {
+            // DEBUG, like the caret itself: which client owns the field is the
+            // other half of "why is the card in the wrong place".
+            tracing::debug!(client, space = ?caret_space_for_client(Some(client)), "IBus client focused");
+        }
+    }
+
     fn set_active(&self, path: &OwnedObjectPath) {
         self.lock().active = Some(path.clone());
     }
@@ -258,29 +298,37 @@ impl FieldState {
     fn forget(&self) {
         let mut inner = self.lock();
         inner.caret = None;
+        inner.client = None;
         inner.surrounding_before = None;
         inner.purpose = None;
     }
 
     fn set_caret(&self, rect: CaretRect) {
-        let first = {
+        let (first, client) = {
             let mut inner = self.lock();
             inner.caret = Some(rect);
-            let first = !inner.caret_logged;
-            inner.caret_logged = true;
-            first
+            let client = inner.client.clone();
+            let first = inner.caret_logged.insert(client.clone());
+            (first, client)
         };
+        let space = caret_space_for_client(client.as_deref());
         if first {
-            // Once per process at INFO: whether clients report a usable caret
-            // decides if the HUD can follow it, and it varies by toolkit.
-            // Logging the first makes that answerable from a log.
-            tracing::info!(?rect, "IBus reported a caret location");
+            // Once per client at INFO: whether a client reports a usable caret
+            // decides if the HUD can follow it, and both that and the space it
+            // reports in vary by toolkit. Logging the first makes each
+            // answerable from a log.
+            tracing::info!(
+                ?rect,
+                client = client.as_deref().unwrap_or("<unnamed>"),
+                ?space,
+                "IBus reported a caret location"
+            );
         } else {
             // The rest at DEBUG. The INFO line answers "does this desktop
             // report carets at all", not "does *this application* report one
             // that matches where the caret visibly is" — and clients disagree.
             // A misplaced HUD needs the rectangle the app actually sent.
-            tracing::debug!(?rect, "IBus caret location");
+            tracing::debug!(?rect, ?space, "IBus caret location");
         }
     }
 
@@ -396,8 +444,12 @@ impl Engine {
     }
 
     /// The modern focus call, carrying the input context that took focus.
-    fn focus_in_id(&self, _object_path: &str, _client: &str) {
+    ///
+    /// The client name is kept: it says which coordinate space the caret this
+    /// client reports next will be in.
+    fn focus_in_id(&self, _object_path: &str, client: &str) {
         self.focus_in();
+        self.state.set_client(client);
     }
 
     fn focus_out(&self) {
@@ -523,6 +575,38 @@ mod tests {
         assert_eq!(purpose_name(10), "TERMINAL");
         // A purpose added by a future IBus is still worth reporting.
         assert_eq!(purpose_name(99), "99");
+    }
+
+    #[test]
+    fn a_caret_carries_the_space_of_the_client_that_reported_it() {
+        use govox_core::domain::CaretSpace;
+        let state = FieldState::new();
+        // The caret logged on 2026-12-16 from work Claude Desktop under X11.
+        state.set_client("gtk3-im:claude-desktop");
+        state.set_caret((9264, 2906, 0, 36));
+        assert_eq!(state.caret_anchor().map(|a| a.space), Some(CaretSpace::X11));
+
+        state.forget();
+        state.set_client("gnome-shell");
+        state.set_caret((746, 1263, 10, 22));
+        assert_eq!(
+            state.caret_anchor().map(|a| a.space),
+            Some(CaretSpace::Logical)
+        );
+    }
+
+    #[test]
+    fn a_forgotten_client_does_not_label_the_next_fields_caret() {
+        use govox_core::domain::CaretSpace;
+        let state = FieldState::new();
+        state.set_client("gtk3-im:google-chrome-stable");
+        state.forget();
+        // Focus arrived through the id-less call, so no client was named.
+        state.set_caret((746, 1263, 10, 22));
+        assert_eq!(
+            state.caret_anchor().map(|a| a.space),
+            Some(CaretSpace::Logical)
+        );
     }
 
     #[test]

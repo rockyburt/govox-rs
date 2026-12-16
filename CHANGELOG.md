@@ -6,6 +6,16 @@ before 1.0.0, minor versions may change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The overlay follows the caret in X11 apps on a fractionally scaled GNOME desktop.** Since the
+  Nov 2 scaling fix every caret was multiplied by the XWayland factor, but only native Wayland
+  clients (through GNOME Shell) report logical pixels; X11 clients such as Chrome or Claude
+  Desktop forced onto X11 report in the X server's own, already-scaled space. Their carets were
+  doubled off every monitor and the card stayed in its corner. The space is now taken from the
+  IBus client name and sent to the helper as `anchor x y w h x11`; logical carets are unchanged
+  on the wire. See "Every caret treated as logical" in `docs/parity.md`.
+
 ### Security
 
 - **`url` updated to 2.5.9, closing RUSTSEC-2026-0592** (stack overflow in `Url::origin()` on
