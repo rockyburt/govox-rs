@@ -26,6 +26,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use govox_core::domain::{CaretAnchor, CaretSpace};
+
 /// The protocol is newline-delimited, so a caption can never carry one.
 ///
 /// Ellipsized on the **left** rather than truncated on the right, so the most
@@ -93,7 +95,13 @@ pub enum OverlayCommand {
     Level(f32),
     Caption(String),
     /// `None` releases the card back to its configured corner.
-    Anchor(Option<(i32, i32, i32, i32)>),
+    ///
+    /// A caret in X11 root coordinates carries a trailing `x11`; a logical one
+    /// is sent exactly as before, so the common Wayland case is unchanged on
+    /// the wire. An older helper reads the five-token form as malformed and
+    /// returns to its corner, which is where it was sending these carets
+    /// anyway.
+    Anchor(Option<CaretAnchor>),
     ExpectAnchor,
     CaretMarker(bool),
     Compact(bool),
@@ -135,7 +143,13 @@ impl OverlayCommand {
                 }
             }
             Self::Anchor(None) => "anchor".to_owned(),
-            Self::Anchor(Some((x, y, w, h))) => format!("anchor {x} {y} {w} {h}"),
+            Self::Anchor(Some(CaretAnchor {
+                rect: (x, y, w, h),
+                space,
+            })) => match space {
+                CaretSpace::Logical => format!("anchor {x} {y} {w} {h}"),
+                CaretSpace::X11 => format!("anchor {x} {y} {w} {h} x11"),
+            },
             Self::ExpectAnchor => "expect-anchor".to_owned(),
             Self::CaretMarker(on) => format!("caret-marker {}", u8::from(*on)),
             Self::Compact(on) => format!("compact {}", u8::from(*on)),
@@ -435,8 +449,16 @@ mod tests {
     #[test]
     fn an_anchor_carries_four_integers_and_none_releases_it() {
         assert_eq!(
-            OverlayCommand::Anchor(Some((10, 20, 30, 40))).encode(),
+            OverlayCommand::Anchor(Some(CaretAnchor::logical((10, 20, 30, 40)))).encode(),
             "anchor 10 20 30 40"
+        );
+        assert_eq!(
+            OverlayCommand::Anchor(Some(CaretAnchor {
+                rect: (9264, 2906, 0, 36),
+                space: CaretSpace::X11,
+            }))
+            .encode(),
+            "anchor 9264 2906 0 36 x11"
         );
         // Not "anchor None": the bare word is what returns the card to its
         // corner rather than leaving it stranded.

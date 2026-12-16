@@ -708,6 +708,53 @@ pub trait TextModel: Send + Sync {
 /// place the HUD.
 pub type CaretRect = (i32, i32, i32, i32);
 
+/// The coordinate space a [`CaretRect`] was reported in.
+///
+/// Two spaces reach govox under one name, "screen coordinates", and they only
+/// agree on an unscaled desktop. Under mutter's `xwayland-native-scaling` with
+/// a fractional scale, X11 clients get a root window that is an integer
+/// multiple of the logical desktop — 2x at 1.25 — and report their carets in
+/// it, while GNOME Shell reports native Wayland clients' carets in logical
+/// pixels. The overlay places its window through X11, so it must scale the
+/// first kind and leave the second alone; it can only do that if each caret
+/// says which it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CaretSpace {
+    /// Compositor logical pixels: what GNOME Shell reports on behalf of every
+    /// native Wayland client.
+    ///
+    /// The default, because before the distinction existed every caret was
+    /// treated as this, and a client govox cannot identify keeps that
+    /// behaviour rather than gaining a new guess.
+    #[default]
+    Logical,
+    /// The X server's root-window coordinates: what an X11 client under
+    /// XWayland reports, already in the overlay's own space.
+    X11,
+}
+
+/// A caret rectangle together with the space it was reported in.
+///
+/// Kept as one value from the input method to the overlay rather than as a
+/// rectangle and a separate "space" query, so that a focus change between two
+/// reads cannot pair one client's rectangle with another client's space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaretAnchor {
+    pub rect: CaretRect,
+    pub space: CaretSpace,
+}
+
+impl CaretAnchor {
+    /// A rectangle in logical pixels, the space every caret was assumed to be in.
+    #[must_use]
+    pub const fn logical(rect: CaretRect) -> Self {
+        Self {
+            rect,
+            space: CaretSpace::Logical,
+        }
+    }
+}
+
 /// Shows dictation as provisional text inside the focused field.
 ///
 /// Preedit is rendered by the application but is **not** in its document, so
@@ -754,6 +801,15 @@ pub trait PreeditSink: Send + Sync {
     /// Where the caret is on screen, if the focused client reports it.
     fn cursor_location(&self) -> Option<CaretRect> {
         None
+    }
+
+    /// The caret together with the coordinate space its client reports in.
+    ///
+    /// Defaulted to [`CaretSpace::Logical`] over [`Self::cursor_location`],
+    /// which is what every caret was taken to be before the two spaces were
+    /// told apart; only a sink that knows its client overrides it.
+    fn cursor_anchor(&self) -> Option<CaretAnchor> {
+        self.cursor_location().map(CaretAnchor::logical)
     }
 }
 

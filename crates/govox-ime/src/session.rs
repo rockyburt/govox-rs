@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use govox_core::config::ImeConfig;
-use govox_core::domain::{CaretRect, PreeditSink};
+use govox_core::domain::{CaretAnchor, CaretRect, PreeditSink};
 use tokio::sync::mpsc;
 use zbus::Connection;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
@@ -367,6 +367,10 @@ impl PreeditSink for IbusSession {
     fn cursor_location(&self) -> Option<CaretRect> {
         self.state.caret()
     }
+
+    fn cursor_anchor(&self) -> Option<CaretAnchor> {
+        self.state.caret_anchor()
+    }
 }
 
 impl IbusSession {
@@ -408,6 +412,7 @@ impl Factory {
                 Engine {
                     state: Arc::clone(&self.state),
                     path: path.clone(),
+                    client: std::sync::Mutex::new(None),
                 },
             )
             .await?;

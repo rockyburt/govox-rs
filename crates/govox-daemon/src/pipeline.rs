@@ -559,7 +559,7 @@ impl<A: Announcer> Announcer for SharedAnnouncer<A> {
     // Forwarded rather than defaulted. The trait defaults these to no-ops for
     // log-only announcers, so a wrapper that forgets one fails silently — the
     // bug this overlay has already produced twice.
-    fn anchor(&self, caret: Option<govox_core::domain::CaretRect>) {
+    fn anchor(&self, caret: Option<govox_core::domain::CaretAnchor>) {
         self.0.anchor(caret);
     }
     fn compact(&self, compact: bool) {
@@ -742,7 +742,7 @@ struct EventLoop<'a, A: Announcer> {
     ///
     /// `None` is a meaningful value here — "released to the corner" — so the
     /// outer `Option` distinguishes it from "nothing sent yet".
-    last_anchor: Option<Option<govox_core::domain::CaretRect>>,
+    last_anchor: Option<Option<govox_core::domain::CaretAnchor>>,
     /// The last compact state sent, deduplicated for the same reason.
     last_compact: Option<bool>,
     /// When the last streaming decode finished, and how long it took.
@@ -1300,7 +1300,10 @@ impl<A: Announcer> EventLoop<'_, A> {
         let Some(sink) = self.preedit.as_ref() else {
             return;
         };
-        let location = sink.cursor_location();
+        // Read once, as a pair: the rectangle and the space its client
+        // reports in must come from the same focus.
+        let anchor = sink.cursor_anchor();
+        let location = anchor.map(|anchor| anchor.rect);
 
         // Whether the card *moves* is a preference; whether the field shows the
         // dictation is a fact, and `compact` depends on the fact. A client that
@@ -1313,8 +1316,12 @@ impl<A: Announcer> EventLoop<'_, A> {
             .unwrap_or(self.feedback.overlay_follow_caret);
 
         if following {
-            let mut follow =
-                govox_core::caret::apply_caret_offset(location, self.app_rule.as_ref());
+            // The per-app offset is measured in whatever space the client
+            // reports in, so it is applied before the space is resolved.
+            let mut follow = anchor.and_then(|anchor| {
+                govox_core::caret::apply_caret_offset(Some(anchor.rect), self.app_rule.as_ref())
+                    .map(|rect| govox_core::domain::CaretAnchor { rect, ..anchor })
+            });
             // Distrusting the *position* must not change the answer to "is
             // this field showing the dictation" — only the anchor is withheld.
             if self.feedback.overlay_require_caret_width
@@ -1971,7 +1978,7 @@ mod shared_announcer_tests {
         fn level(&self, _: f32) {
             self.note("level");
         }
-        fn anchor(&self, _: Option<govox_core::domain::CaretRect>) {
+        fn anchor(&self, _: Option<govox_core::domain::CaretAnchor>) {
             self.note("anchor");
         }
         fn compact(&self, _: bool) {
