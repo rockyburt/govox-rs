@@ -8,6 +8,14 @@ before 1.0.0, minor versions may change behaviour.
 
 ### Fixed
 
+- **IBus now asks clients for surrounding text on govox's behalf.** The engine's
+  `ActiveSurroundingText` property was answered as the struct `(b)`, which ibus-daemon reads as
+  false, so clients sent the text before the caret only when they chose to. It is now a bare
+  boolean. **This changes typed output:** sentence continuation and capitalisation now see
+  context from the input method in more applications, in preference to the AT-SPI read. Run
+  `ibus restart` once after upgrading. See "`ActiveSurroundingText` answered as a one-tuple" in
+  `docs/parity.md`.
+
 - **The overlay follows the caret in X11 apps on a fractionally scaled GNOME desktop.** Since the
   Nov 2 scaling fix every caret was multiplied by the XWayland factor, but only native Wayland
   clients (through GNOME Shell) report logical pixels; X11 clients such as Chrome or Claude

@@ -557,9 +557,18 @@ impl Engine {
     }
 
     /// Ask clients to push surrounding text. They only do so when asked.
+    ///
+    /// A **bare** boolean, for the reason given on [`Self::focus_id`]:
+    /// ibus-daemon reads this with `Properties.Get` and unpacks the value with
+    /// `g_variant_get_boolean` (`bus/engineproxy.c`,
+    /// `_get_active_surrounding_text_cb`). The one-tuple this used to return
+    /// went out as the struct `(b)` and read as false, so ibus-daemon never
+    /// emitted `RequireSurroundingText` for govox, and clients pushed
+    /// surrounding text only when they chose to. Cached per engine name by
+    /// ibus-daemon until it restarts.
     #[zbus(property, name = "ActiveSurroundingText")]
-    fn active_surrounding_text(&self) -> (bool,) {
-        (true,)
+    fn active_surrounding_text(&self) -> bool {
+        true
     }
 }
 
@@ -628,6 +637,17 @@ mod tests {
             state.caret_anchor().map(|a| a.space),
             Some(CaretSpace::Logical)
         );
+    }
+
+    #[test]
+    fn the_capability_properties_are_bare_booleans() {
+        // ibus-daemon unpacks both with `g_variant_get_boolean`. A one-tuple
+        // compiles, serialises as the struct `(b)`, and reads as false with
+        // nothing logged on either side — so the shape is pinned here, where
+        // a regression fails to compile rather than silently switching the
+        // capability off.
+        let _: fn(&Engine) -> bool = Engine::focus_id;
+        let _: fn(&Engine) -> bool = Engine::active_surrounding_text;
     }
 
     #[test]
