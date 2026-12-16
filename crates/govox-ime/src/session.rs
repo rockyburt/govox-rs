@@ -412,6 +412,7 @@ impl Factory {
                 Engine {
                     state: Arc::clone(&self.state),
                     path: path.clone(),
+                    client: std::sync::Mutex::new(None),
                 },
             )
             .await?;

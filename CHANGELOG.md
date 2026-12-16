@@ -16,6 +16,13 @@ before 1.0.0, minor versions may change behaviour.
   IBus client name and sent to the helper as `anchor x y w h x11`; logical carets are unchanged
   on the wire. See "Every caret treated as logical" in `docs/parity.md`.
 
+- **IBus now sends govox the id-carrying focus call.** The engine's `FocusId` property was
+  answered as the struct `(b)`, which ibus-daemon reads as false, so govox only ever received
+  the id-less `FocusIn` and never the client name the overlay fix above depends on. It is now a
+  bare boolean. ibus-daemon caches the answer per engine name, so run `ibus restart` once after
+  upgrading. `ActiveSurroundingText` has the same defect and is left for a separate change,
+  since fixing it changes what gets typed. See "`FocusId` answered as a one-tuple".
+
 ### Security
 
 - **`url` updated to 2.5.9, closing RUSTSEC-2026-0592** (stack overflow in `Url::origin()` on

@@ -381,6 +381,27 @@ impl FieldState {
 pub struct Engine {
     pub(crate) state: std::sync::Arc<FieldState>,
     pub(crate) path: OwnedObjectPath,
+    /// The IBus client of the input context this engine serves.
+    ///
+    /// ibus-daemon creates one engine per input context, so this never
+    /// changes once known — but it arrives only with `FocusInId`, and the
+    /// daemon's order is `FocusInId` *then* `Enable`, whose reset would
+    /// otherwise discard it. Kept here and re-published after each reset.
+    pub(crate) client: Mutex<Option<String>>,
+}
+
+impl Engine {
+    /// Publish this engine's client, if known, as the focused field's.
+    fn publish_client(&self) {
+        let client = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(client) = client {
+            self.state.set_client(&client);
+        }
+    }
 }
 
 #[zbus::interface(name = "org.freedesktop.IBus.Engine")]
@@ -441,6 +462,7 @@ impl Engine {
     fn focus_in(&self) {
         self.state.forget();
         self.state.set_active(&self.path);
+        self.publish_client();
     }
 
     /// The modern focus call, carrying the input context that took focus.
@@ -448,8 +470,11 @@ impl Engine {
     /// The client name is kept: it says which coordinate space the caret this
     /// client reports next will be in.
     fn focus_in_id(&self, _object_path: &str, client: &str) {
+        *self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(client.to_owned());
         self.focus_in();
-        self.state.set_client(client);
     }
 
     fn focus_out(&self) {
@@ -463,6 +488,7 @@ impl Engine {
     fn enable(&self) {
         self.state.forget();
         self.state.set_active(&self.path);
+        self.publish_client();
     }
 
     fn disable(&self) {
@@ -516,9 +542,18 @@ impl Engine {
     }
 
     /// Tell the daemon this engine understands the id-carrying focus calls.
+    ///
+    /// A **bare** boolean, `b`, although libibus's introspection XML declares
+    /// `(b)`. ibus-daemon reads it with `Properties.Get` and unpacks the value
+    /// with `g_variant_get_boolean` (`bus/engineproxy.c`,
+    /// `_get_has_focus_id_cb`), which is what libibus's own getter returns. A
+    /// one-tuple went out as the struct `(b)`, read as false, so ibus-daemon
+    /// sent the id-less `FocusIn` and govox never learned the client — which
+    /// is what decides a caret's coordinate space. ibus-daemon caches the
+    /// answer per engine name until it restarts.
     #[zbus(property, name = "FocusId")]
-    fn focus_id(&self) -> (bool,) {
-        (true,)
+    fn focus_id(&self) -> bool {
+        true
     }
 
     /// Ask clients to push surrounding text. They only do so when asked.
@@ -593,6 +628,33 @@ mod tests {
             state.caret_anchor().map(|a| a.space),
             Some(CaretSpace::Logical)
         );
+    }
+
+    #[test]
+    fn the_client_survives_the_enable_that_follows_focus() {
+        use govox_core::domain::CaretSpace;
+        // ibus-daemon's order on an engine switch, observed 2026-12-16:
+        // `FocusInId` with the client, then `Enable`, whose reset must not
+        // discard the client it was just told.
+        let state = std::sync::Arc::new(FieldState::new());
+        let engine = Engine {
+            state: std::sync::Arc::clone(&state),
+            path: OwnedObjectPath::try_from("/org/freedesktop/IBus/Engine/govox/1").unwrap(),
+            client: Mutex::new(None),
+        };
+        engine.focus_in_id(
+            "/org/freedesktop/IBus/InputContext_3",
+            "gtk3-im:google-chrome-stable",
+        );
+        engine.enable();
+        state.set_caret((3478, 2694, 0, 40));
+        assert_eq!(state.caret_anchor().map(|a| a.space), Some(CaretSpace::X11));
+
+        // And a later id-less focus on the same context keeps it too.
+        engine.focus_out();
+        engine.focus_in();
+        state.set_caret((3478, 2694, 0, 40));
+        assert_eq!(state.caret_anchor().map(|a| a.space), Some(CaretSpace::X11));
     }
 
     #[test]
