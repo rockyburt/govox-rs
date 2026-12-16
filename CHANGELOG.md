@@ -25,6 +25,13 @@ before 1.0.0, minor versions may change behaviour.
 
 ### Security
 
+- **`serde_json` updated to 1.0.157, closing RUSTSEC-2026-0649, -0650 and -0659** (RawValue
+  from a map skipping validation, stack overflow parsing untrusted input, and a non-UTF-8 error
+  message for a `bool` map key). The same audit run denied four yanked crates, updated with it:
+  `serde`, `serde_core` and `serde_derive` 1.0.229 → 1.0.230, and `pin-project-lite` 0.2.17 →
+  0.2.19. The nightly audit had failed on these since 2026-12-07. A lockfile-only change, and the
+  correction golden corpus is unchanged.
+
 - **`url` updated to 2.5.9, closing RUSTSEC-2026-0592** (stack overflow in `Url::origin()` on
   nested `blob:` URLs). It reaches govox through `hf-hub` and `reqwest` on the model-download
   path. A lockfile-only change. The same audit run raised two informational advisories, now
